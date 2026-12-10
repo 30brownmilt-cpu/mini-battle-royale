@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mini Battle Royale</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101827;font-family:Arial,sans-serif;color:white}
+#game{display:block;width:100vw;height:100vh;background:#7ab65c;cursor:crosshair}
+.hud{position:fixed;inset:0;pointer-events:none}
+.panel{background:#101827d9;border:2px solid #ffffff30;border-radius:12px;padding:10px 14px;box-shadow:0 4px 18px #0005}
+#top{position:absolute;top:14px;left:14px;display:flex;gap:10px;align-items:center}
+#alive{font-size:18px;font-weight:800}
+#weapon{font-weight:700;color:#ffe17a}
+#bars{position:absolute;bottom:18px;left:18px;width:230px}
+.bar{height:13px;background:#263246;border-radius:10px;overflow:hidden;margin:6px 0}
+#health{height:100%;width:100%;background:#4bd36b}
+#shield{height:100%;width:65%;background:#45b9f4}
+#map{position:absolute;right:16px;top:16px;width:150px;height:150px;background:#142033dd;border:2px solid #ffffff88;border-radius:10px}
+#help{position:absolute;bottom:18px;right:18px;max-width:270px;font-size:12px;line-height:1.5}
+#overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#07101bcc;z-index:5}
+#card{width:min(440px,90vw);text-align:center;padding:30px;border-radius:18px;background:linear-gradient(145deg,#253b58,#111d30);border:1px solid #ffffff40;box-shadow:0 15px 50px #0009}
+h1{margin:0 0 8px;font-size:38px;letter-spacing:1px}#card p{color:#d6e2ef;line-height:1.5}
+button{border:0;border-radius:10px;padding:13px 24px;background:#ffd447;color:#172033;font-size:17px;font-weight:900;cursor:pointer}
+#message{font-size:20px;font-weight:bold;margin-top:12px}
+@media(max-width:600px){#help{display:none}#map{width:110px;height:110px}#bars{width:170px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+ <div id="top"><div class="panel" id="alive">16 ALIVE</div><div class="panel">WEAPON: <span id="weapon">SMG</span></div></div>
+ <canvas id="map" width="150" height="150"></canvas>
+ <div id="bars" class="panel"><div>HEALTH</div><div class="bar"><div id="health"></div></div><div>SHIELD</div><div class="bar"><div id="shield"></div></div></div>
+ <div id="help" class="panel">WASD / Arrow keys: move<br>Mouse: aim · Click: fire<br>L / R: change weapon<br>Collect glowing supply orbs for shield</div>
+</div>
+<div id="overlay"><div id="card"><h1>MINI ROYALE</h1><p>Drop into the arena, outlast the bots, and be the last player standing!</p><p>WASD to move · Mouse to aim and fire · L/R to switch</p><button id="start">PLAY</button><div id="message"></div></div></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const mini=document.getElementById('map'),mctx=mini.getContext('2d');
+let W=innerWidth,H=innerHeight,dpr= Math.min(devicePixelRatio||1,2);
+function resize(){W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+const WORLD=2400,keys={},mouse={x:W/2,y:H/2,down:false};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(e.key.toLowerCase()))e.preventDefault();if(e.key.toLowerCase()==='l')switchWeapon(-1);if(e.key.toLowerCase()==='r')switchWeapon(1)});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+canvas.addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY});
+canvas.addEventListener('mousedown',()=>mouse.down=true);addEventListener('mouseup',()=>mouse.down=false);
+const weapons=[{name:'SMG',rate:110,speed:10,damage:12,color:'#5ce5ff',spread:.12,count:1},{name:'BURST',rate:380,speed:12,damage:18,color:'#ffe36e',spread:.06,count:3},{name:'PULSE',rate:600,speed:8,damage:34,color:'#ff9b64',spread:.025,count:1}];
+let wi=0,player,bots,shots,orbs,decor,zone,alive,playing=false,last=0,fireAt=0,frame=0;
+function switchWeapon(n){wi=(wi+n+weapons.length)%weapons.length;document.getElementById('weapon').textContent=weapons[wi].name}
+function rand(a,b){return a+Math.random()*(b-a)}
+function reset(){
+ player={x:WORLD/2,y:WORLD/2,r:15,hp:100,shield:65,angle:0,alive:true};
+ bots=Array.from({length:15},(_,i)=>({x:rand(150,WORLD-150),y:rand(150,WORLD-150),r:14,hp:100,shield:rand(0,55),angle:rand(0,Math.PI*2),think:rand(0,100),cool:rand(0,500),alive:true,color:['#f05c67','#9b78ef','#f2a64b','#47c7b5'][i%4]}));
+ shots=[];orbs=Array.from({length:24},()=>({x:rand(80,WORLD-80),y:rand(80,WORLD-80),r:8}));
+ decor=Array.from({length:90},()=>({x:rand(0,WORLD),y:rand(0,WORLD),w:rand(35,100),h:rand(28,75),type:Math.random()<.55?'tree':'house'}));
+ zone={x:WORLD/2,y:WORLD/2,r:WORLD*.48};alive=16;wi=0;switchWeapon(0);updateHud();
+}
+function updateHud(){document.getElementById('health').style.width=Math.max(0,player.hp)+'%';document.getElementById('shield').style.width=Math.max(0,player.shield)+'%';document.getElementById('alive').textContent=alive+' ALIVE'}
+function damage(who,n){let s=Math.min(who.shield,n);who.shield-=s;who.hp-=n-s;if(who.hp<=0&&who.alive){who.alive=false;alive--;updateHud()}}
+function shoot(x,y,a,owner){const w=weapons[owner==='player'?wi:0];for(let j=0;j<w.count;j++){let ang=a+rand(-w.spread,w.spread);shots.push({x,y,vx:Math.cos(ang)*w.speed,vy:Math.sin(ang)*w.speed,life:90,owner,damage:w.damage,color:w.color})}}
+function start(){reset();playing=true;document.getElementById('overlay').style.display='none';last=performance.now();requestAnimationFrame(loop)}
+document.getElementById('start').onclick=start;
+function update(dt){
+ frame+=dt;let speed=3.4*(dt/16.67),dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0),len=Math.hypot(dx,dy)||1;
+ player.x=Math.max(20,Math.min(WORLD-20,player.x+dx/len*speed));player.y=Math.max(20,Math.min(WORLD-20,player.y+dy/len*speed));
+ const cam={x:player.x-W/2,y:player.y-H/2};player.angle=Math.atan2(mouse.y+cam.y-player.y,mouse.x+cam.x-player.x);
+ if(mouse.down&&frame-fireAt>weapons[wi].rate){shoot(player.x+Math.cos(player.angle)*20,player.y+Math.sin(player.angle)*20,player.angle,'player');fireAt=frame}
+ bots.forEach(b=>{if(!b.alive)return;b.think-=dt;b.cool-=dt;if(b.think<=0){b.angle=Math.atan2(player.y-b.y,player.x-b.x)+rand(-.7,.7);b.think=rand(350,1000)}let dist=Math.hypot(player.x-b.x,player.y-b.y);if(dist>90){b.x+=Math.cos(b.angle)*1.25*(dt/16.67);b.y+=Math.sin(b.angle)*1.25*(dt/16.67)}if(dist<520&&b.cool<=0){let a=Math.atan2(player.y-b.y,player.x-b.x);shoot(b.x,b.y,a,'bot');b.cool=rand(700,1300)}});
+ shots=shots.filter(s=>{s.x+=s.vx*(dt/16.67);s.y+=s.vy*(dt/16.67);s.life--;if(s.owner==='player'){for(const b of bots){if(b.alive&&Math.hypot(s.x-b.x,s.y-b.y)<b.r+4){damage(b,s.damage);return false}}}else if(Math.hypot(s.x-player.x,s.y-player.y)<player.r+4){damage(player,s.damage*.45);return false}return s.life>0&&s.x>0&&s.y>0&&s.x<WORLD&&s.y<WORLD});
+ orbs=orbs.filter(o=>{if(Math.hypot(o.x-player.x,o.y-player.y)<26){player.shield=Math.min(100,player.shield+18);updateHud();return false}return true});
+ const dist=Math.hypot(player.x-zone.x,player.y-zone.y);if(dist>zone.r){damage(player,.08*(dt/16.67))}
+ if(zone.r>220)zone.r-=.015*(dt/16.67);
+ updateHud();
+ if(!player.alive||alive<=1){playing=false;document.getElementById('overlay').style.display='flex';document.querySelector('#card h1').textContent=player.alive?'VICTORY!':'GAME OVER';document.querySelector('#card p').textContent=player.alive?'You are the last player standing!':'Good try! Jump back into the arena.';document.getElementById('start').textContent='PLAY AGAIN'}
+}
+function circle(x,y,r,c){ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()}
+function draw(){
+ const camX=player.x-W/2,camY=player.y-H/2;ctx.clearRect(0,0,W,H);ctx.fillStyle='#78b95e';ctx.fillRect(0,0,W,H);
+ ctx.save();ctx.translate(-camX,-camY);
+ ctx.strokeStyle='#ffffff12';ctx.lineWidth=1;for(let x=0;x<WORLD;x+=100){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,WORLD);ctx.stroke()}for(let y=0;y<WORLD;y+=100){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(WORLD,y);ctx.stroke()}
+ decor.forEach(d=>{if(d.type==='tree'){circle(d.x,d.y+8,d.w*.32,'#326d42');circle(d.x,d.y,d.w*.29,'#438e4b')}else{ctx.fillStyle='#b9a27c';ctx.fillRect(d.x-d.w/2,d.y-d.h/2,d.w,d.h);ctx.fillStyle='#8d5c4d';ctx.fillRect(d.x-d.w/2-4,d.y-d.h/2-7,d.w+8,12);ctx.fillStyle='#6a9ab0';ctx.fillRect(d.x-8,d.y-5,15,16)}});
+ ctx.strokeStyle='#d9e7ff';ctx.lineWidth=5;ctx.beginPath();ctx.arc(zone.x,zone.y,zone.r,0,Math.PI*2);ctx.stroke();
+ orbs.forEach(o=>{circle(o.x,o.y,12,'#48d9ff55');circle(o.x,o.y,6,'#7ef1ff')});
+ bots.forEach(b=>{if(!b.alive)return;circle(b.x,b.y+3,b.r,'#17232a55');circle(b.x,b.y,b.r,b.color);circle(b.x,b.y-4,6,'#f6d8b8');ctx.fillStyle='#172033';ctx.fillRect(b.x-18,b.y-27,36,5);ctx.fillStyle='#56e16c';ctx.fillRect(b.x-18,b.y-27,36*Math.max(0,b.hp/100),5)});
+ circle(player.x,player.y+4,player.r,'#17232a55');circle(player.x,player.y,player.r,'#2779e8');circle(player.x,player.y-5,6,'#f5d8b6');
+ ctx.strokeStyle='#152a45';ctx.lineWidth=7;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(player.x,player.y);ctx.lineTo(player.x+Math.cos(player.angle)*27,player.y+Math.sin(player.angle)*27);ctx.stroke();
+ shots.forEach(s=>{circle(s.x,s.y,4,s.color);circle(s.x,s.y,8,s.color+'33')});
+ ctx.restore();
+ // crosshair
+ ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(mouse.x,mouse.y,8,0,Math.PI*2);ctx.moveTo(mouse.x-13,mouse.y);ctx.lineTo(mouse.x-5,mouse.y);ctx.moveTo(mouse.x+5,mouse.y);ctx.lineTo(mouse.x+13,mouse.y);ctx.moveTo(mouse.x,mouse.y-13);ctx.lineTo(mouse.x,mouse.y-5);ctx.moveTo(mouse.x,mouse.y+5);ctx.lineTo(mouse.x,mouse.y+13);ctx.stroke();
+ // minimap
+ mctx.clearRect(0,0,150,150);mctx.fillStyle='#426f43';mctx.fillRect(0,0,150,150);mctx.strokeStyle='#b9d8ff';mctx.lineWidth=2;mctx.beginPath();mctx.arc(75,75,zone.r/WORLD*150,0,Math.PI*2);mctx.stroke();
+ bots.forEach(b=>{if(b.alive){mctx.fillStyle='#ff6868';mctx.fillRect(b.x/WORLD*150-2,b.y/WORLD*150-2,4,4)}});mctx.fillStyle='#fff';mctx.beginPath();mctx.arc(player.x/WORLD*150,player.y/WORLD*150,4,0,Math.PI*2);mctx.fill();
+}
+function loop(t){if(!playing)return;let dt=Math.min(40,t-last);last=t;update(dt);draw();if(playing)requestAnimationFrame(loop)}
+reset();draw();
+})();
+</script>
+</body>
+</html>
